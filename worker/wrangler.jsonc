@@ -1,0 +1,9 @@
+{
+  "name":"stop-online",
+  "main":"index.mjs",
+  "compatibility_date":"2026-12-30",
+  "workers_dev":true,
+  "durable_objects":{"bindings":[{"name":"ROOMS","class_name":"StopRoom"}]},
+  "migrations":[{"tag":"v1","new_sqlite_classes":["StopRoom"]}],
+  "observability":{"enabled":true,"head_sampling_rate":0.1,"logs":{"enabled":true,"invocation_logs":true,"head_sampling_rate":0.1},"traces":{"enabled":true,"head_sampling_rate":0.1}}
+}
