@@ -92,6 +92,13 @@ const server=http.createServer((req,res)=>{
     await b.waitForTimeout(150);await a.screenshot({path:'/tmp/stop-live-360.png',fullPage:true});await b.screenshot({path:'/tmp/stop-live-320.png',fullPage:true});
     const layout=await b.locator('.livecards').evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth,cols:getComputedStyle(e).gridTemplateColumns}));
     assert.equal(layout.width,layout.scroll);assert.equal(await a.locator('.livecard .matchbadge').count(),0);
+    // Extra viewport height must go below the answers, never between the header,
+    // category strip and category heading.
+    const topLayout=()=>a.evaluate(()=>Object.fromEntries(['.reviewtop','.reviewcategories','.review-category-head','.livecards','.liveactions'].map(s=>{const r=document.querySelector(s).getBoundingClientRect();return [s,{top:r.top,bottom:r.bottom}]})));
+    const normal=await topLayout();await a.setViewportSize({width:360,height:1100});const tall=await topLayout();
+    for(const sel of ['.reviewtop','.reviewcategories','.review-category-head','.livecards'])assert.ok(Math.abs(normal[sel].top-tall[sel].top)<3,sel+' should stay at the top');
+    assert.ok(tall['.liveactions'].bottom>=1050,'controls should stay near the bottom');
+    await a.setViewportSize({width:360,height:820});
     const preview2=await a.locator('.livepreview').first().evaluate(e=>e.clientHeight);
     await a.click('#nextReviewBottom');await a.waitForFunction(()=>document.querySelector('.reviewcat.active')?.textContent.includes('Color'));
     assert.equal(await a.locator('#nextReviewBottom').isDisabled(),true);
