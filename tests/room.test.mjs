@@ -42,3 +42,28 @@ test('typed and manually linked matches use the same group color',()=>{
   const groups=core.groups(players,answers,[{c:0,a:'b',b:'c'}],0);
   assert.equal(groups.a,groups.b);assert.equal(groups.b,groups.c);assert.equal(groups.d,undefined);
 });
+test('live scoring is visible per category, owned by each player, and finalized automatically',()=>{
+  let s=joinRoom(act(initial(),'a','start',{letter:'L'}),{id:'b',name:'Bea'});
+  s=act(s,'a','pause');s=act(s,'a','review');
+  assert.throws(()=>reduceRoom(s,'b',{type:'scoreDraft',round:1,scores:[50,null]},3),/comparte/);
+  s=act(s,'a','answers');s=act(s,'b','answers');
+  const draft=(id,scores,protocol=3)=>reduceRoom(s,id,{type:'scoreDraft',round:1,scores},protocol);
+  assert.throws(()=>draft('b',[50,null],2),/disponible/);
+  assert.throws(()=>draft('b',[25,null]),/inválida/);
+  s=draft('b',[50,null]);assert.deepEqual(s.scoreDetails.b,[50,null]);assert.equal(s.scores.b,undefined);
+  assert.equal(s.scoreDetails.a,undefined);
+  s=draft('a',[100,0]);assert.equal(s.scores.a,100);assert.deepEqual(s.scoreDetails.b,[50,null]);
+  s=draft('b',[50,100]);assert.equal(s.scores.b,150);
+  s=draft('b',[0,100]);assert.equal(s.scores.b,100);
+  s=draft('b',[null,100]);assert.equal(s.scores.b,undefined);
+  assert.throws(()=>act(s,'a','finish'),/faltan/);
+  s=draft('b',[50,100]);s=act(s,'a','finish');
+  assert.deepEqual(s.history[0].results.map(p=>p.total),[100,150]);
+});
+test('forced close preserves already scored categories instead of discarding them',()=>{
+  let s=joinRoom(act(initial(),'a','start',{letter:'L'}),{id:'b',name:'Bea'});
+  s=act(s,'a','pause');s=act(s,'a','review');s=act(s,'b','answers');
+  s=reduceRoom(s,'b',{type:'scoreDraft',round:1,scores:[50,null]},3);
+  s=act(s,'a','finish',{force:true});
+  assert.equal(s.history[0].results[1].total,50);assert.equal(s.history[0].results[1].submitted,false);
+});

@@ -14,7 +14,7 @@ function categories(v){
 }
 function publicState(s){
   normalizeRoom(s);
-  return {protocol:2,rev:s.rev,host:s.host,cats:s.cats,phase:s.phase,players:s.players.map(({id,name})=>({id,name})),round:s.round,letter:s.letter,nextLetter:s.nextLetter,stoppedBy:s.stoppedBy,scores:s.scores,scoreDetails:s.scoreDetails,ready:s.ready,links:s.links,history:s.history,expires:s.expires};
+  return {protocol:3,rev:s.rev,host:s.host,cats:s.cats,phase:s.phase,players:s.players.map(({id,name})=>({id,name})),round:s.round,letter:s.letter,nextLetter:s.nextLetter,stoppedBy:s.stoppedBy,scores:s.scores,scoreDetails:s.scoreDetails,ready:s.ready,links:s.links,history:s.history,expires:s.expires};
 }
 const answerKey=(round,id)=>'answer:'+round+':'+id;
 function nextLetter(s){
@@ -50,8 +50,10 @@ export class StopRoom extends DurableObject {
     let m;try{m=JSON.parse(raw)}catch{ws.close(1003,'Mensaje inválido');return}
     if(!m||typeof m!=='object'||(m.type!=='answers'&&raw.length>4096))return;
     const now=Date.now();
-    if(a.last&&now-a.last<100){this.send(ws,{type:'error',message:'Espera un momento.'});return}
-    a.last=now;ws.serializeAttachment(a);
+    // A small token bucket permits quick taps without dropping score updates.
+    const tokens=Math.min(48,(a.tokens??48)+Math.max(0,now-(a.last||now))*0.024);
+    if(tokens<1){this.send(ws,{type:'error',message:'Espera un momento.'});return}
+    a.tokens=tokens-1;a.last=now;ws.serializeAttachment(a);
     try{
       let s=await this.getRoom();
       if(s&&s.expires<=now){await this.expire();s=null}
@@ -71,7 +73,7 @@ export class StopRoom extends DurableObject {
           p={id:crypto.randomUUID(),name,token:m.token};s=joinRoom(s,p);await this.persist(s);
         }
         for(const other of this.ctx.getWebSockets())if(other!==ws&&other.deserializeAttachment()?.id===p.id){this.send(other,{type:'replaced'});other.close(1000,'Sesión reemplazada')}
-        a.id=p.id;a.protocol=m.protocol===2?2:1;ws.serializeAttachment(a);
+        a.id=p.id;a.protocol=m.protocol===3?3:m.protocol===2?2:1;ws.serializeAttachment(a);
         this.send(ws,{type:'welcome',id:p.id,state:publicState(s)});await this.sendAnswers(ws,s);this.broadcast(s);return;
       }
       if(!s||!s.players.some(p=>p.id===a.id))fail('La sala está cerrada.');
@@ -93,10 +95,13 @@ export class StopRoom extends DurableObject {
         if(previous){this.send(ws,{type:'answers',round:s.round,id,data:previous});this.broadcast(s);return}
         extra[key]=data;
       }
-      if(m.type==='score'&&a.protocol>=2){
+      if(m.type==='scoreDraft'){
+        if(a.protocol<3||!Number.isSafeInteger(m.seq)||m.seq<1)fail('Puntuación parcial inválida.');
+      }
+      if((m.type==='score'&&a.protocol>=2)||m.type==='scoreDraft'){
         const data=await this.ctx.storage.get(answerKey(s.round,id));
         if(!data)fail('Primero comparte tus respuestas.');
-        if(Array.isArray(m.scores)&&m.scores.some((v,i)=>v!==0&&!data[i]?.t&&!data[i]?.ink))fail('Las casillas vacías valen 0.');
+        if(Array.isArray(m.scores)&&m.scores.some((v,i)=>v!==null&&v!==0&&!data[i]?.t&&!data[i]?.ink))fail('Las casillas vacías valen 0.');
       }
       if(m.type==='link'){
         if(!host)fail('Solo el anfitrión puede hacerlo.');
@@ -106,10 +111,14 @@ export class StopRoom extends DurableObject {
       const previousPhase=s.phase;s=reduceRoom(s,id,m,a.protocol||1);
       if(m.type==='finish')s.nextLetter=nextLetter(s);
       await this.persist(s,extra);
+      if(m.type==='scoreDraft')this.send(ws,{type:'scoreAck',round:s.round,seq:m.seq});
       if(m.type==='answers')this.broadcastMessage({type:'answers',round:s.round,id,data:extra[answerKey(s.round,id)]});
       if((m.type==='resume'&&previousPhase==='review')||m.type==='finish')await this.clearAnswers(s.round);
       this.broadcast(s);
-    }catch(e){this.send(ws,{type:'error',message:e.message||'No se pudo completar la acción.'});if(!a.id)ws.close(1008,'No se pudo entrar')}
+    }catch(e){
+      this.send(ws,{type:m.type==='scoreDraft'?'scoreError':'error',seq:m.seq,round:m.round,message:e.message||'No se pudo completar la acción.'});
+      if(!a.id)ws.close(1008,'No se pudo entrar')
+    }
   }
   async expire(){
     for(const ws of this.ctx.getWebSockets()){this.send(ws,{type:'closed'});try{ws.close(1000,'Sala cerrada')}catch{}}
@@ -121,7 +130,7 @@ export class StopRoom extends DurableObject {
 }
 export default {async fetch(req,env){
   const url=new URL(req.url);
-  if(url.pathname==='/health')return Response.json({ok:true,protocol:2});
+  if(url.pathname==='/health')return Response.json({ok:true,protocol:3});
   const code=url.pathname.match(/^\/room\/([A-Z2-9]{8})$/)?.[1];
   if(!code||!codePattern.test(code)||req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return new Response('STOP · Salas',{status:404});
   if(req.headers.get('Origin')!=='https://barccelo.github.io')return new Response('Origen no permitido',{status:403});

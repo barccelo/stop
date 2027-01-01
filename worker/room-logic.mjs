@@ -24,7 +24,7 @@ export function reduceRoom(original,id,m,protocol=2){
   const s=normalizeRoom(structuredClone(original)),host=s.host===id;
   if(!s.players.some(p=>p.id===id))fail('La sesión ya no está en la sala.');
   if(m.round!==s.round)fail('La ronda ha cambiado.');
-  if(!['stop','score','answers'].includes(m.type)&&!host)fail('Solo el anfitrión puede hacerlo.');
+  if(!['stop','score','scoreDraft','answers'].includes(m.type)&&!host)fail('Solo el anfitrión puede hacerlo.');
   switch(m.type){
     case 'nextLetter':
       if(!['lobby','between'].includes(s.phase)||!letterOK(m.letter))fail('No se puede elegir esa letra.');
@@ -49,6 +49,15 @@ export function reduceRoom(original,id,m,protocol=2){
       if(s.phase!=='review')fail('Aún no se pueden compartir respuestas.');
       if(!s.ready.includes(id))s.ready.push(id);
       break;
+    case 'scoreDraft':{
+      if(s.phase!=='review'||protocol<3)fail('La puntuación en vivo no está disponible.');
+      if(!s.ready.includes(id))fail('Primero comparte tus respuestas.');
+      if(!Array.isArray(m.scores)||m.scores.length!==s.cats.length||m.scores.some(x=>x!==null&&![0,50,100].includes(x)))fail('Puntuación parcial inválida.');
+      s.scoreDetails[id]=[...m.scores];
+      if(m.scores.every(x=>x!==null))s.scores[id]=m.scores.reduce((a,b)=>a+b,0);
+      else delete s.scores[id];
+      break;
+    }
     case 'score':
       if(s.phase!=='review')fail('Aún no se puede puntuar.');
       if(protocol>=2&&!s.ready.includes(id))fail('Primero comparte tus respuestas.');
@@ -66,7 +75,7 @@ export function reduceRoom(original,id,m,protocol=2){
     case 'finish':
       if(s.phase!=='review')fail('Abre primero la revisión.');
       if(!s.players.every(p=>Object.hasOwn(s.scores,p.id))&&m.force!==true)fail('Todavía faltan puntuaciones.');
-      s.history.push({round:s.round,letter:s.letter,results:s.players.map(p=>({id:p.id,name:p.name,total:s.scores[p.id]??0,submitted:Object.hasOwn(s.scores,p.id)}))});
+      s.history.push({round:s.round,letter:s.letter,results:s.players.map(p=>({id:p.id,name:p.name,total:s.scores[p.id]??(s.scoreDetails[p.id]||[]).reduce((a,v)=>a+(v??0),0),submitted:Object.hasOwn(s.scores,p.id)}))});
       s.phase='between';s.ready=[];s.links=[];s.scoreDetails={};break;
     default:fail('Acción no reconocida.');
   }return s;
