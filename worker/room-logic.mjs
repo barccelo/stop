@@ -37,6 +37,8 @@ export function reduceRoom(original,id,m,protocol=2){
       if(!['playing','paused'].includes(s.phase)||!letterOK(m.letter))fail('Pausa o termina la revisión antes de cambiar la letra.');
       s.letter=m.letter;s.stoppedBy='';break; // same round and all prior scores retained
     case 'pause':case 'stop':
+      if(m.type==='stop'&&!host&&m.emptyCount!==0)fail('Solo el anfitrión puede hacer STOP con casillas vacías. Actualiza Stop si es necesario.');
+      if(m.type==='stop'&&m.emptyCount!==undefined&&(!Number.isInteger(m.emptyCount)||m.emptyCount<0||m.emptyCount>s.cats.length))fail('Cantidad de casillas inválida.');
       if(s.phase!=='playing')fail('La ronda no está en juego.');
       s.phase='paused';s.stoppedBy=m.type==='stop'?id:'';break;
     case 'resume':

@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import {normalizeRoom,validateAnswers,reduceRoom,joinRoom} from './room-logic.mjs';
+import {validHostKey} from './host-auth.mjs';
 
 const TTL=12*60*60*1000;
 const codePattern=/^[A-HJ-NP-Z2-9]{8}$/;
@@ -14,7 +15,7 @@ function categories(v){
 }
 function publicState(s){
   normalizeRoom(s);
-  return {protocol:3,rev:s.rev,host:s.host,cats:s.cats,phase:s.phase,players:s.players.map(({id,name})=>({id,name})),round:s.round,letter:s.letter,nextLetter:s.nextLetter,stoppedBy:s.stoppedBy,scores:s.scores,scoreDetails:s.scoreDetails,ready:s.ready,links:s.links,history:s.history,expires:s.expires};
+  return {protocol:4,rev:s.rev,host:s.host,cats:s.cats,phase:s.phase,players:s.players.map(({id,name})=>({id,name})),round:s.round,letter:s.letter,nextLetter:s.nextLetter,stoppedBy:s.stoppedBy,scores:s.scores,scoreDetails:s.scoreDetails,ready:s.ready,links:s.links,history:s.history,expires:s.expires};
 }
 const answerKey=(round,id)=>'answer:'+round+':'+id;
 function nextLetter(s){
@@ -48,13 +49,15 @@ export class StopRoom extends DurableObject {
     let a=ws.deserializeAttachment()||{};
     if(typeof raw!=='string'||raw.length>65536){ws.close(1009,'Mensaje demasiado grande');return}
     let m;try{m=JSON.parse(raw)}catch{ws.close(1003,'Mensaje inválido');return}
-    if(!m||typeof m!=='object'||(m.type!=='answers'&&raw.length>4096))return;
+    if(!m||typeof m!=='object'||(!['answers','stop'].includes(m.type)&&raw.length>4096))return;
     const now=Date.now();
     // A small token bucket permits quick taps without dropping score updates.
     const tokens=Math.min(48,(a.tokens??48)+Math.max(0,now-(a.last||now))*0.024);
     if(tokens<1){this.send(ws,{type:'error',message:'Espera un momento.'});return}
     a.tokens=tokens-1;a.last=now;ws.serializeAttachment(a);
     try{
+      // Check the private creation key before reading or writing room storage.
+      if(!a.id&&m.type==='create'&&!await validHostKey(m.hostKey,this.env.HOST_CREATE_KEY))fail('La clave de anfitrión no es válida.');
       let s=await this.getRoom();
       if(s&&s.expires<=now){await this.expire();s=null}
       if(!a.id){
@@ -73,7 +76,7 @@ export class StopRoom extends DurableObject {
           p={id:crypto.randomUUID(),name,token:m.token};s=joinRoom(s,p);await this.persist(s);
         }
         for(const other of this.ctx.getWebSockets())if(other!==ws&&other.deserializeAttachment()?.id===p.id){this.send(other,{type:'replaced'});other.close(1000,'Sesión reemplazada')}
-        a.id=p.id;a.protocol=m.protocol===3?3:m.protocol===2?2:1;ws.serializeAttachment(a);
+        a.id=p.id;a.protocol=m.protocol===4?4:m.protocol===3?3:m.protocol===2?2:1;ws.serializeAttachment(a);
         this.send(ws,{type:'welcome',id:p.id,state:publicState(s)});await this.sendAnswers(ws,s);this.broadcast(s);return;
       }
       if(!s||!s.players.some(p=>p.id===a.id))fail('La sala está cerrada.');
@@ -87,6 +90,12 @@ export class StopRoom extends DurableObject {
       }
       if(m.round!==s.round)fail('La ronda ha cambiado.');
       let extra={};
+      if(m.type==='stop'&&!host){
+        if(m.emptyCount!==0)fail('Solo el anfitrión puede hacer STOP con casillas vacías.');
+        // Verify the submitted sheet at STOP time; do not store or broadcast it here.
+        const data=validateAnswers(m.answers,s.cats.length);
+        if(data.some(a=>!a.t&&!a.ink))fail('Solo el anfitrión puede hacer STOP con casillas vacías.');
+      }
       if(m.type==='answers'){
         if(s.phase!=='review')fail('Aún no se pueden compartir respuestas.');
         const data=validateAnswers(m.data,s.cats.length),key=answerKey(s.round,id);
@@ -130,7 +139,7 @@ export class StopRoom extends DurableObject {
 }
 export default {async fetch(req,env){
   const url=new URL(req.url);
-  if(url.pathname==='/health')return Response.json({ok:true,protocol:3});
+  if(url.pathname==='/health')return Response.json({ok:true,protocol:4});
   const code=url.pathname.match(/^\/room\/([A-Z2-9]{8})$/)?.[1];
   if(!code||!codePattern.test(code)||req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return new Response('STOP · Salas',{status:404});
   if(req.headers.get('Origin')!=='https://barccelo.github.io')return new Response('Origen no permitido',{status:403});

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import core from '../room-core.js';
+import {validHostKey} from '../worker/host-auth.mjs';
 import {joinRoom,reduceRoom,validateAnswers,normalizeRoom} from '../worker/room-logic.mjs';
 const initial=()=>normalizeRoom({rev:1,host:'a',cats:['Nombre','Animal'],players:[{id:'a',name:'Ana'}],phase:'lobby',round:0,letter:'',nextLetter:'L',stoppedBy:'',scores:{},history:[]});
 const act=(s,id,type,more={})=>reduceRoom(s,id,{type,round:s.round,...more});
@@ -15,12 +16,12 @@ test('only the host can change a running letter; rounds and history survive',()=
   s=act(s,'a','start',{letter:'R'});s=joinRoom(s,{id:'b',name:'B'});
   assert.throws(()=>act(s,'b','changeLetter',{letter:'S'}),/anfitrión/);
   s=act(s,'a','changeLetter',{letter:'S'});assert.equal(s.letter,'S');assert.equal(s.round,2);assert.equal(s.history[0].results[0].total,150);
-  s=act(s,'b','stop');s=act(s,'a','changeLetter',{letter:'T'});assert.equal(s.phase,'paused');assert.equal(s.letter,'T');
+  s=act(s,'b','stop',{emptyCount:0});s=act(s,'a','changeLetter',{letter:'T'});assert.equal(s.phase,'paused');assert.equal(s.letter,'T');
 });
 test('answers and links are limited to review, and resume clears provisional results',()=>{
   let s=joinRoom(act(initial(),'a','start',{letter:'L'}),{id:'b',name:'B'});
   assert.throws(()=>act(s,'a','answers'),/compartir/);
-  s=act(s,'b','stop');s=act(s,'a','review');
+  s=act(s,'b','stop',{emptyCount:0});s=act(s,'a','review');
   assert.throws(()=>act(s,'a','score',{scores:[100,0]}),/comparte/);
   s=act(s,'a','answers');s=act(s,'b','answers');s=act(s,'a','link',{c:0,a:'a',b:'b'});
   assert.throws(()=>act(s,'b','clearLinks',{c:0}),/anfitrión/);
@@ -66,4 +67,20 @@ test('forced close preserves already scored categories instead of discarding the
   s=reduceRoom(s,'b',{type:'scoreDraft',round:1,scores:[50,null]},3);
   s=act(s,'a','finish',{force:true});
   assert.equal(s.history[0].results[1].total,50);assert.equal(s.history[0].results[1].submitted,false);
+});
+
+test('room creation requires a configured private host key',async()=>{
+  const key='0123456789abcdef01234567';
+  assert.equal(await validHostKey(key,key),true);
+  assert.equal(await validHostKey('x'.repeat(24),key),false);
+  assert.equal(await validHostKey(key,undefined),false);
+  assert.equal(await validHostKey('', ''),false);
+});
+test('only the host may stop with empty cells',()=>{
+  let s=joinRoom(act(initial(),'a','start',{letter:'L'}),{id:'b',name:'Bea'});
+  assert.throws(()=>act(s,'b','stop',{emptyCount:1}),/anfitrión/);
+  assert.throws(()=>act(s,'b','stop'),/anfitrión/);
+  assert.equal(act(s,'b','stop',{emptyCount:0}).stoppedBy,'b');
+  assert.equal(act(s,'a','stop',{emptyCount:2}).stoppedBy,'a');
+  assert.throws(()=>act(s,'a','stop',{emptyCount:-1}),/inválida/);
 });

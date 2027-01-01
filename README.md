@@ -27,3 +27,13 @@ Los datos de las partidas se guardan en el navegador con la clave `stop-hand-v1`
 ## Pruebas
 
 Ejecuta `node --test tests/room.test.mjs` para probar reglas, letras, permisos y serialización. La prueba de navegador en `tests/ui.cjs` usa Playwright y Chrome; define `CHROME_BIN` si no está en `/usr/bin/google-chrome`.
+
+### Invitaciones y clave de anfitrión
+
+Los enlaces con `?room=CODIGO` solo permiten entrar a esa sala. Crear una sala
+requiere la clave privada configurada como secreto `HOST_CREATE_KEY` del Worker.
+No se incluye en el repositorio ni en los enlaces. El anfitrión puede introducirla
+en la pantalla Crear sala; se recuerda únicamente durante la sesión del navegador.
+Sin el secreto configurado, la creación queda deshabilitada. Los invitados pueden
+hacer STOP al completar todas sus casillas; solo el anfitrión puede hacerlo con
+casillas vacías. Los cambios requieren la versión actual de la interfaz.

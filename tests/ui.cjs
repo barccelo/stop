@@ -23,6 +23,7 @@ const server=http.createServer((req,res)=>{
           if(!c.id){
             c.id='p'+(++seq);
             const p={id:c.id,name:m.name};
+            if(m.type==='create'&&m.hostKey!=='0123456789abcdef01234567')throw Error('Clave incorrecta');
             if(m.type==='create')room=normalizeRoom({protocol:2,rev:0,host:c.id,cats:m.cats,players:[p],phase:'lobby',round:0,letter:'',nextLetter:'A',stoppedBy:'',scores:{},history:[]});
             else room=joinRoom(room,p);
             room.rev++;ws.send(JSON.stringify({type:'welcome',id:c.id,state:room}));broadcast();return;
@@ -55,7 +56,12 @@ const server=http.createServer((req,res)=>{
     await swipe(local,-1);await local.waitForFunction(()=>document.querySelector('.categoryword')?.textContent==='Animal');
     await local.fill('#typed','Lobo');await local.waitForSelector('#writeStop');
     await local.click('#writeStop');await local.waitForSelector('.review');
-    const a=await newPage(360);await a.click('#modeCreate');await a.fill('#playerName','Alba');await a.fill('#catInput','Nombre\nAnimal\nColor');await a.click('button[type=submit]');
+    const invite=await newPage(320);await invite.goto('http://127.0.0.1:8799/online.html?room=ABCDEFGH');
+    assert.equal(await invite.locator('#modeCreate').count(),0);assert.equal(await invite.locator('#offlineBack').count(),0);
+    assert.equal(await invite.locator('#codeInput').getAttribute('readonly'),'');
+    await invite.goto('http://127.0.0.1:8799/online.html?room=bad');
+    assert.equal(await invite.locator('button[type=submit]').isDisabled(),true);
+    const a=await newPage(360);await a.click('#modeCreate');await a.fill('#playerName','Alba');await a.fill('#hostKey','0123456789abcdef01234567');await a.fill('#catInput','Nombre\nAnimal\nColor');await a.click('button[type=submit]');
     await a.waitForSelector('#roundLetter');await a.fill('#roundLetter','L');await a.waitForTimeout(100);await a.click('#startRound');
     await a.waitForSelector('.writing');assert.equal(await a.locator('.playletter').textContent(),'L');
     await a.click('#inputToggle');await a.fill('#typed','Luna');
@@ -70,7 +76,11 @@ const server=http.createServer((req,res)=>{
     await a.click('.hostletter');await a.fill('#newLetter','S');await a.click('#confirmLetter');await b.waitForFunction(()=>document.querySelector('.playletter')?.textContent==='S');
     assert.equal(await a.locator('#typed').inputValue(),'Lobo');
     await b.click('#inputToggle');await b.fill('#typed','Sol');await b.click('#writeNext');await b.fill('#typed','Sapo');assert.equal(await b.locator('#writeStop').isVisible(),false);
-    await b.click('#category');await b.waitForSelector('#emptyStop');await b.click('#emptyStop');await b.waitForSelector('#confirmStop');await b.click('#confirmStop');
+    await b.click('#category');await b.waitForSelector('#backdrop');assert.equal(await b.locator('#emptyStop').isVisible(),false);
+    assert.match(await b.locator('#backdrop').textContent(),/Solo el anfitrión/);await b.click('#close');
+    await a.click('#category');await a.click('#emptyStop');await a.waitForSelector('#confirmStop');await a.click('#confirmStop');
+    await b.waitForSelector('#stopAnnouncement');assert.match(await b.locator('#stopAnnouncement').textContent(),/Alba hizo STOP/);
+    await b.waitForSelector('#stopAnnouncement',{state:'hidden'});
     await a.waitForSelector('#reviewRound');await a.click('#reviewRound');await a.waitForSelector('.livecards');await b.waitForSelector('.livecards');
     await a.waitForFunction(()=>document.querySelectorAll('.livecard').length===2);
     await a.click('[data-score-value="50"]');
