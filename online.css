@@ -60,3 +60,12 @@
 .online-review .onlinepair button{min-height:46px}
 @media(min-width:700px){.sharedcards{grid-template-columns:repeat(auto-fit,minmax(175px,1fr))}}
 @media(max-width:390px){.sharedcards{grid-template-columns:repeat(2,minmax(0,1fr))}.sharedcard{padding:8px}.online-review .onlinepair{flex-wrap:wrap}.online-review .onlinepair>*{flex:1 1 85px}}
+
+.scorebuttons button.score-zero{background:#e6e7eb;color:#45454d;border-color:#a6a8b1}
+.scorebuttons button.score-repeat{background:#fff0bb;color:#735000;border-color:#dfb23e}
+.scorebuttons button.score-unique{background:#d6f5df;color:#14652c;border-color:#69bc82}
+.scorebuttons button.selected{border-width:2px;box-shadow:inset 0 0 0 1px currentColor}
+.sharedhead h2{font-size:17px}
+.sharedhead .eyebrow{font-size:11px;white-space:nowrap}
+.writingnav>.writenext{width:auto;min-width:48px}
+@media(max-width:420px){.writingnav>.writenext{width:48px}}
