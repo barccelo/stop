@@ -29,6 +29,7 @@ const server=http.createServer((req,res)=>{
           }
           if(m.type==='answers')answers[c.id]=validateAnswers(m.data,room.cats.length);
           const before=room.phase;room=reduceRoom(room,c.id,m,2);room.rev++;
+          if(m.type==='finish')room.nextLetter=[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l=>!room.history.some(r=>r.letter===l))||'A';
           if(m.type==='answers')clients.forEach(x=>x.ws.send(JSON.stringify({type:'answers',round:room.round,id:c.id,data:answers[c.id]})));
           if((m.type==='resume'&&before==='review')||m.type==='finish')answers={};
           broadcast();
