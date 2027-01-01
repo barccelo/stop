@@ -13,7 +13,7 @@ const server=http.createServer((req,res)=>{
   const listen=()=>new Promise(ok=>server.listen(8799,'127.0.0.1',ok));await listen();
   const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',args:['--no-sandbox']});
   async function newPage(width){
-    const ctx=await browser.newContext({viewport:{width,height:820},deviceScaleFactor:1});
+    const ctx=await browser.newContext({viewport:{width,height:820},deviceScaleFactor:1,hasTouch:true,isMobile:true});
     const page=await ctx.newPage();page.on('pageerror',e=>console.error('PAGE ERROR',e.message));
     await page.routeWebSocket('wss://stop-online.mbckp-at.workers.dev/**',ws=>{
       const c={ws,id:null};clients.push(c);
@@ -39,16 +39,38 @@ const server=http.createServer((req,res)=>{
     });
     await page.goto('http://127.0.0.1:8799/online.html');return page;
   }
+  async function swipe(page,direction){
+    const box=await page.locator('#typed').boundingBox(),cdp=await page.context().newCDPSession(page);
+    const x=box.x+box.width*(direction<0?.8:.2),y=box.y+Math.min(90,box.height/2),dx=direction*Math.min(140,box.width*.6);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+    for(let i=1;i<=6;i++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+dx*i/6,y}]});await page.waitForTimeout(15)}
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();
+  }
   try{
+    // Local mode uses the same safe STOP and preserves the focused keyboard field.
+    const local=await newPage(360);await local.goto('http://127.0.0.1:8799/index.html');
+    await local.evaluate(()=>localStorage.setItem('stop-hand-v1',JSON.stringify({screen:'ready',cats:['Nombre','Animal'],rounds:[],current:null,index:0,inputMode:'keyboard',nextLetter:'L'})));
+    await local.reload();await local.click('#start');await local.focus('#typed');await local.fill('#typed','Luna');
+    assert.equal(await local.locator('#writeStop').isVisible(),false);
+    await swipe(local,-1);await local.waitForFunction(()=>document.querySelector('.categoryword')?.textContent==='Animal');
+    await local.fill('#typed','Lobo');await local.waitForSelector('#writeStop');
+    await local.click('#writeStop');await local.waitForSelector('.review');
     const a=await newPage(360);await a.click('#modeCreate');await a.fill('#playerName','Alba');await a.fill('#catInput','Nombre\nAnimal\nColor');await a.click('button[type=submit]');
     await a.waitForSelector('#roundLetter');await a.fill('#roundLetter','L');await a.waitForTimeout(100);await a.click('#startRound');
-    await a.waitForSelector('#writeStop');assert.equal(await a.locator('.playletter').textContent(),'L');
-    await a.click('#inputToggle');await a.fill('#typed','Luna');await a.click('#writeNext');await a.fill('#typed','Lobo');
+    await a.waitForSelector('.writing');assert.equal(await a.locator('.playletter').textContent(),'L');
+    await a.click('#inputToggle');await a.fill('#typed','Luna');
+    assert.equal(await a.locator('#writeStop').isVisible(),false);
+    await a.locator('#typed').evaluate(e=>{e.dataset.kept='yes';e.setSelectionRange(e.value.length,e.value.length)});
+    await swipe(a,-1);await a.waitForFunction(()=>document.querySelector('.categoryword')?.textContent==='Animal');
+    assert.equal(await a.locator('#typed').getAttribute('data-kept'),'yes');
+    await swipe(a,1);await a.waitForFunction(()=>document.querySelector('.categoryword')?.textContent==='Nombre');
+    assert.equal(await a.locator('#typed').inputValue(),'Luna');await a.click('#writeNext');await a.fill('#typed','Lobo');
     const b=await newPage(320);await b.fill('#playerName','Bruno');await b.fill('#codeInput','ABCDEFGH');await b.click('button[type=submit]');
-    await b.waitForSelector('#writeStop');assert.equal(await b.locator('.playletter').textContent(),'L');
+    await b.waitForSelector('.writing');assert.equal(await b.locator('.playletter').textContent(),'L');
     await a.click('.hostletter');await a.fill('#newLetter','S');await a.click('#confirmLetter');await b.waitForFunction(()=>document.querySelector('.playletter')?.textContent==='S');
     assert.equal(await a.locator('#typed').inputValue(),'Lobo');
-    await b.click('#inputToggle');await b.fill('#typed','Sol');await b.click('#writeNext');await b.fill('#typed','Sapo');await b.click('#writeStop');await b.waitForSelector('#confirmStop');await b.click('#confirmStop');
+    await b.click('#inputToggle');await b.fill('#typed','Sol');await b.click('#writeNext');await b.fill('#typed','Sapo');assert.equal(await b.locator('#writeStop').isVisible(),false);
+    await b.click('#category');await b.waitForSelector('#emptyStop');await b.click('#emptyStop');await b.waitForSelector('#confirmStop');await b.click('#confirmStop');
     await a.waitForSelector('#reviewRound');await a.click('#reviewRound');await a.waitForSelector('.livecards');await b.waitForSelector('.livecards');
     await a.waitForFunction(()=>document.querySelectorAll('.livecard').length===2);
     await a.click('[data-score-value="50"]');
@@ -70,15 +92,25 @@ const server=http.createServer((req,res)=>{
     await b.waitForTimeout(150);await a.screenshot({path:'/tmp/stop-live-360.png',fullPage:true});await b.screenshot({path:'/tmp/stop-live-320.png',fullPage:true});
     const layout=await b.locator('.livecards').evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth,cols:getComputedStyle(e).gridTemplateColumns}));
     assert.equal(layout.width,layout.scroll);assert.equal(await a.locator('.livecard .matchbadge').count(),0);
+    const preview2=await a.locator('.livepreview').first().evaluate(e=>e.clientHeight);
+    await a.click('#nextReviewBottom');await a.waitForFunction(()=>document.querySelector('.reviewcat.active')?.textContent.includes('Color'));
+    assert.equal(await a.locator('#nextReviewBottom').isDisabled(),true);
+    room.players.push(...Array.from({length:10},(_,i)=>({id:'extra'+i,name:'Jugador '+i})));room.rev++;broadcast();
+    await a.waitForFunction(()=>document.querySelectorAll('.livecard').length===12);
+    const dense=await a.locator('.livecards').evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth,preview:e.querySelector('.livepreview').clientHeight,cols:getComputedStyle(e).gridTemplateColumns.split(' ').length}));
+    assert.equal(dense.width,dense.scroll);assert.ok(dense.preview<preview2);assert.ok(dense.cols>=3);
+    await a.screenshot({path:'/tmp/stop-dense-360.png',fullPage:true});
+    room.players=room.players.slice(0,2);room.rev++;broadcast();await a.waitForFunction(()=>document.querySelectorAll('.livecard').length===2);
     await a.click('#finishRound');await a.waitForSelector('#roundLetter');
     // Populate history to verify a long scoreboard scrolls horizontally, not vertically.
+    a.on('dialog',d=>d.accept());
     for(let n=0;n<5;n++){
-      await a.click('#startRound');await a.waitForSelector('#writeStop');await a.click('#writeStop');await a.waitForSelector('#confirmStop');await a.click('#confirmStop');
+      await a.click('#startRound');await a.waitForSelector('.writing');await a.click('#category');await a.click('#emptyStop');await a.waitForSelector('#confirmStop');await a.click('#confirmStop');
       await a.waitForSelector('#reviewRound');await a.click('#reviewRound');await a.waitForSelector('#finishRound');await a.waitForTimeout(100);
-      a.once('dialog',d=>d.accept());await a.click('#finishRound');await a.waitForSelector('#roundLetter');
+      await a.click('#finishRound');await a.waitForSelector('#roundLetter');
     }
     const board=await a.locator('.onlineboard').evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth,first:e.querySelector('th').getBoundingClientRect().width,height:e.clientHeight}));
     assert.ok(board.scroll>board.width);assert.ok(board.first>=105);await a.screenshot({path:'/tmp/stop-board-360.png',fullPage:true});
-    console.log('UI PASS: live partial scoring, colors, detail, edits, mobile layout, host letter change, empty STOP, 6 rounds, horizontal board',board);
+    console.log('UI PASS: adaptive cards, bottom navigation, keyboard swipes, safe STOP, live scoring, 6 rounds, horizontal board',board);
   }finally{await browser.close();server.close()}
 })().catch(e=>{console.error(e);server.close();process.exitCode=1});
