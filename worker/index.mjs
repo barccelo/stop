@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import {normalizeRoom,validateAnswers,reduceRoom,joinRoom} from './room-logic.mjs';
-import {validHostKey} from './host-auth.mjs';
+import {verifyHostToken,issueDeviceToken} from './host-auth.mjs';
 
 const TTL=12*60*60*1000;
 const codePattern=/^[A-HJ-NP-Z2-9]{8}$/;
@@ -15,7 +15,7 @@ function categories(v){
 }
 function publicState(s){
   normalizeRoom(s);
-  return {protocol:4,rev:s.rev,host:s.host,cats:s.cats,phase:s.phase,players:s.players.map(({id,name})=>({id,name})),round:s.round,letter:s.letter,nextLetter:s.nextLetter,stoppedBy:s.stoppedBy,scores:s.scores,scoreDetails:s.scoreDetails,ready:s.ready,links:s.links,history:s.history,expires:s.expires};
+  return {protocol:5,rev:s.rev,host:s.host,cats:s.cats,phase:s.phase,players:s.players.map(({id,name})=>({id,name})),round:s.round,letter:s.letter,nextLetter:s.nextLetter,stoppedBy:s.stoppedBy,scores:s.scores,scoreDetails:s.scoreDetails,ready:s.ready,links:s.links,history:s.history,expires:s.expires};
 }
 const answerKey=(round,id)=>'answer:'+round+':'+id;
 function nextLetter(s){
@@ -39,7 +39,21 @@ export class StopRoom extends DurableObject {
     const entries=await this.ctx.storage.list({prefix:'answer:'+round+':'});
     if(entries.size)await this.ctx.storage.delete([...entries.keys()]);
   }
+  async activateHost(req){
+    let body;try{body=await req.json()}catch{return Response.json({error:'Enlace inválido.'},{status:400})}
+    const claim=await verifyHostToken(body?.token,this.env.HOST_ACCESS_SECRET,'enroll');
+    if(!claim)return Response.json({error:'El enlace de activación no es válido o caducó.'},{status:403});
+    const marker='used:'+claim.nonce;
+    // The enrollment object is separate from all rooms. Consume once atomically.
+    const accepted=await this.ctx.storage.transaction(async txn=>{
+      if(await txn.get(marker))return false;
+      await txn.put(marker,claim.exp);return true;
+    });
+    if(!accepted)return Response.json({error:'Este enlace ya se utilizó. Solicita otro.'},{status:409});
+    return Response.json({deviceToken:await issueDeviceToken(this.env.HOST_ACCESS_SECRET)});
+  }
   async fetch(req){
+    if(new URL(req.url).pathname==='/host/activate')return this.activateHost(req);
     if(req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return new Response('WebSocket requerido',{status:426});
     if(this.ctx.getWebSockets().length>=40)return new Response('Sala llena',{status:429});
     const [client,server]=Object.values(new WebSocketPair());
@@ -57,7 +71,7 @@ export class StopRoom extends DurableObject {
     a.tokens=tokens-1;a.last=now;ws.serializeAttachment(a);
     try{
       // Check the private creation key before reading or writing room storage.
-      if(!a.id&&m.type==='create'&&!await validHostKey(m.hostKey,this.env.HOST_CREATE_KEY))fail('La clave de anfitrión no es válida.');
+      if(!a.id&&m.type==='create'&&!await verifyHostToken(m.deviceToken,this.env.HOST_ACCESS_SECRET,'host'))fail('Este dispositivo no está activado como anfitrión.');
       let s=await this.getRoom();
       if(s&&s.expires<=now){await this.expire();s=null}
       if(!a.id){
@@ -76,7 +90,7 @@ export class StopRoom extends DurableObject {
           p={id:crypto.randomUUID(),name,token:m.token};s=joinRoom(s,p);await this.persist(s);
         }
         for(const other of this.ctx.getWebSockets())if(other!==ws&&other.deserializeAttachment()?.id===p.id){this.send(other,{type:'replaced'});other.close(1000,'Sesión reemplazada')}
-        a.id=p.id;a.protocol=m.protocol===4?4:m.protocol===3?3:m.protocol===2?2:1;ws.serializeAttachment(a);
+        a.id=p.id;a.protocol=m.protocol===5?5:m.protocol===4?4:m.protocol===3?3:m.protocol===2?2:1;ws.serializeAttachment(a);
         this.send(ws,{type:'welcome',id:p.id,state:publicState(s)});await this.sendAnswers(ws,s);this.broadcast(s);return;
       }
       if(!s||!s.players.some(p=>p.id===a.id))fail('La sala está cerrada.');
@@ -139,7 +153,21 @@ export class StopRoom extends DurableObject {
 }
 export default {async fetch(req,env){
   const url=new URL(req.url);
-  if(url.pathname==='/health')return Response.json({ok:true,protocol:4});
+  if(url.pathname==='/health')return Response.json({ok:true,protocol:5});
+  if(url.pathname==='/host/activate'){
+    const origin=req.headers.get('Origin');
+    if(origin!=='https://barccelo.github.io')return new Response('Origen no permitido',{status:403});
+    const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Cache-Control':'no-store','Vary':'Origin'};
+    if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
+    if(req.method!=='POST'||!req.headers.get('Content-Type')?.toLowerCase().startsWith('application/json'))return new Response('Solicitud inválida',{status:400,headers});
+    if(Number(req.headers.get('Content-Length')||0)>2048)return new Response('Solicitud demasiado grande',{status:413,headers});
+    const raw=await req.text();if(raw.length>2048)return new Response('Solicitud demasiado grande',{status:413,headers});
+    let body;try{body=JSON.parse(raw)}catch{return new Response('Solicitud inválida',{status:400,headers})}
+    // Reject invalid signatures before touching persistent storage.
+    if(!await verifyHostToken(body?.token,env.HOST_ACCESS_SECRET,'enroll'))return Response.json({error:'El enlace de activación no es válido o caducó.'},{status:403,headers});
+    const result=await env.ROOMS.get(env.ROOMS.idFromName('host-enrollment-v1')).fetch(new Request(req.url,{method:'POST',headers:{'Content-Type':'application/json'},body:raw}));
+    return new Response(result.body,{status:result.status,headers:{...headers,'Content-Type':'application/json'}});
+  }
   const code=url.pathname.match(/^\/room\/([A-Z2-9]{8})$/)?.[1];
   if(!code||!codePattern.test(code)||req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return new Response('STOP · Salas',{status:404});
   if(req.headers.get('Origin')!=='https://barccelo.github.io')return new Response('Origen no permitido',{status:403});

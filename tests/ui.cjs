@@ -23,7 +23,7 @@ const server=http.createServer((req,res)=>{
           if(!c.id){
             c.id='p'+(++seq);
             const p={id:c.id,name:m.name};
-            if(m.type==='create'&&m.hostKey!=='0123456789abcdef01234567')throw Error('Clave incorrecta');
+            if(m.type==='create'&&m.deviceToken!=='test-device-capability')throw Error('Dispositivo no activado');
             if(m.type==='create')room=normalizeRoom({protocol:2,rev:0,host:c.id,cats:m.cats,players:[p],phase:'lobby',round:0,letter:'',nextLetter:'A',stoppedBy:'',scores:{},history:[]});
             else room=joinRoom(room,p);
             room.rev++;ws.send(JSON.stringify({type:'welcome',id:c.id,state:room}));broadcast();return;
@@ -61,7 +61,15 @@ const server=http.createServer((req,res)=>{
     assert.equal(await invite.locator('#codeInput').getAttribute('readonly'),'');
     await invite.goto('http://127.0.0.1:8799/online.html?room=bad');
     assert.equal(await invite.locator('button[type=submit]').isDisabled(),true);
-    const a=await newPage(360);await a.click('#modeCreate');await a.fill('#playerName','Alba');await a.fill('#hostKey','0123456789abcdef01234567');await a.fill('#catInput','Nombre\nAnimal\nColor');await a.click('button[type=submit]');
+    const a=await newPage(360);await a.click('#modeCreate');
+    assert.equal(await a.locator('button[type=submit]').isDisabled(),true);
+    const activation=Buffer.from(JSON.stringify({target:'web'})).toString('base64url')+'.AA';
+    await a.route('https://stop-online.mbckp-at.workers.dev/host/activate',route=>route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({deviceToken:'test-device-capability'})}));
+    await a.goto('http://127.0.0.1:8799/activate.html#'+activation);
+    await a.click('#activate');await a.waitForSelector('#openStop');await a.click('#openStop');
+    await a.waitForSelector('#hostKey',{state:'detached'});
+    assert.equal(await a.locator('button[type=submit]').isEnabled(),true);
+    await a.fill('#playerName','Alba');await a.fill('#catInput','Nombre\nAnimal\nColor');await a.click('button[type=submit]');
     await a.waitForSelector('#roundLetter');await a.fill('#roundLetter','L');await a.waitForTimeout(100);await a.click('#startRound');
     await a.waitForSelector('.writing');assert.equal(await a.locator('.playletter').textContent(),'L');
     await a.click('#inputToggle');await a.fill('#typed','Luna');

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import core from '../room-core.js';
-import {validHostKey} from '../worker/host-auth.mjs';
+import {signHostToken,verifyHostToken,issueDeviceToken} from '../worker/host-auth.mjs';
 import {joinRoom,reduceRoom,validateAnswers,normalizeRoom} from '../worker/room-logic.mjs';
 const initial=()=>normalizeRoom({rev:1,host:'a',cats:['Nombre','Animal'],players:[{id:'a',name:'Ana'}],phase:'lobby',round:0,letter:'',nextLetter:'L',stoppedBy:'',scores:{},history:[]});
 const act=(s,id,type,more={})=>reduceRoom(s,id,{type,round:s.round,...more});
@@ -69,12 +69,18 @@ test('forced close preserves already scored categories instead of discarding the
   assert.equal(s.history[0].results[1].total,50);assert.equal(s.history[0].results[1].submitted,false);
 });
 
-test('room creation requires a configured private host key',async()=>{
-  const key='0123456789abcdef01234567';
-  assert.equal(await validHostKey(key,key),true);
-  assert.equal(await validHostKey('x'.repeat(24),key),false);
-  assert.equal(await validHostKey(key,undefined),false);
-  assert.equal(await validHostKey('', ''),false);
+test('activation and host capabilities are signed, scoped, expiring and revocable',async()=>{
+  const secret='a'.repeat(64),other='b'.repeat(64),now=Date.now();
+  const link=await signHostToken({v:1,p:'enroll',target:'web',nonce:'0'.repeat(32),exp:now+60000},secret);
+  assert.equal((await verifyHostToken(link,secret,'enroll',now)).target,'web');
+  assert.equal(await verifyHostToken(link,secret,'enroll',now+60001),null);
+  assert.equal(await verifyHostToken(link,other,'enroll',now),null);
+  assert.equal(await verifyHostToken(link,secret,'host',now),null);
+  const device=await issueDeviceToken(secret);
+  assert.ok(await verifyHostToken(device,secret,'host'));
+  assert.equal(await verifyHostToken(device,secret,'enroll'),null);
+  assert.equal(await verifyHostToken(device+'x',secret,'host'),null);
+  assert.equal(await verifyHostToken(device,undefined,'host'),null);
 });
 test('only the host may stop with empty cells',()=>{
   let s=joinRoom(act(initial(),'a','start',{letter:'L'}),{id:'b',name:'Bea'});

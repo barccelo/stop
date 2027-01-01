@@ -28,12 +28,15 @@ Los datos de las partidas se guardan en el navegador con la clave `stop-hand-v1`
 
 Ejecuta `node --test tests/room.test.mjs` para probar reglas, letras, permisos y serialización. La prueba de navegador en `tests/ui.cjs` usa Playwright y Chrome; define `CHROME_BIN` si no está en `/usr/bin/google-chrome`.
 
-### Invitaciones y clave de anfitrión
+### Invitaciones y activación de anfitrión
 
-Los enlaces con `?room=CODIGO` solo permiten entrar a esa sala. Crear una sala
-requiere la clave privada configurada como secreto `HOST_CREATE_KEY` del Worker.
-No se incluye en el repositorio ni en los enlaces. El anfitrión puede introducirla
-en la pantalla Crear sala; se recuerda únicamente durante la sesión del navegador.
-Sin el secreto configurado, la creación queda deshabilitada. Los invitados pueden
-hacer STOP al completar todas sus casillas; solo el anfitrión puede hacerlo con
-casillas vacías. Los cambios requieren la versión actual de la interfaz.
+Los enlaces con `?room=CODIGO` solo permiten entrar a esa sala. Para crear salas,
+el navegador o la app Games debe activarse una vez con un enlace privado de
+un solo uso. La activación guarda una credencial firmada en el almacenamiento
+local del navegador o de la app; no hay contraseñas que escribir. Las invitaciones
+de sala nunca contienen esa credencial. El secreto `HOST_ACCESS_SECRET` del
+Worker firma las activaciones y credenciales; rotarlo revoca todas las activaciones.
+Los enlaces de activación se emiten fuera del sitio, tienen caducidad y se consumen
+una sola vez. Sin el secreto configurado, la creación queda deshabilitada.
+Los invitados pueden hacer STOP con todas sus casillas completas; solo el
+anfitrión puede hacerlo con vacías.
