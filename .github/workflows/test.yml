@@ -1,0 +1,32 @@
+name: Pruebas de STOP
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Reglas y sintaxis
+        run: |
+          node --test tests/room.test.mjs
+          node --check app.js
+          node --check online.js
+          node --check worker/index.mjs
+      - name: Prueba móvil con dos jugadores
+        run: |
+          npm install --prefix "$RUNNER_TEMP/stop-browser" --no-save playwright@1.62.1
+          NODE_PATH="$RUNNER_TEMP/stop-browser/node_modules" CHROME_BIN="$(command -v google-chrome)" node tests/ui.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stop-mobile-previews
+          path: /tmp/stop-*.png
+          if-no-files-found: ignore
+          retention-days: 2

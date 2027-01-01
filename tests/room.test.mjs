@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import core from '../room-core.js';
+import {joinRoom,reduceRoom,validateAnswers,normalizeRoom} from '../worker/room-logic.mjs';
+const initial=()=>normalizeRoom({rev:1,host:'a',cats:['Nombre','Animal'],players:[{id:'a',name:'Ana'}],phase:'lobby',round:0,letter:'',nextLetter:'L',stoppedBy:'',scores:{},history:[]});
+const act=(s,id,type,more={})=>reduceRoom(s,id,{type,round:s.round,...more});
+test('joining never changes the selected or active letter',()=>{
+  let s=joinRoom(initial(),{id:'b',name:'Bea'});assert.equal(s.nextLetter,'L');
+  s=act(s,'a','start',{letter:'L'});s=joinRoom(s,{id:'c',name:'Cris'});
+  assert.equal(s.letter,'L');assert.equal(s.round,1);assert.equal(s.phase,'playing');
+});
+test('only the host can change a running letter; rounds and history survive',()=>{
+  let s=act(initial(),'a','start',{letter:'L'});s=act(s,'a','stop');s=act(s,'a','review');
+  s=act(s,'a','answers');s=act(s,'a','score',{scores:[100,50]});s=act(s,'a','finish');assert.equal(s.history[0].results[0].total,150);
+  s=act(s,'a','start',{letter:'R'});s=joinRoom(s,{id:'b',name:'B'});
+  assert.throws(()=>act(s,'b','changeLetter',{letter:'S'}),/anfitrión/);
+  s=act(s,'a','changeLetter',{letter:'S'});assert.equal(s.letter,'S');assert.equal(s.round,2);assert.equal(s.history[0].results[0].total,150);
+  s=act(s,'b','stop');s=act(s,'a','changeLetter',{letter:'T'});assert.equal(s.phase,'paused');assert.equal(s.letter,'T');
+});
+test('answers and links are limited to review, and resume clears provisional results',()=>{
+  let s=joinRoom(act(initial(),'a','start',{letter:'L'}),{id:'b',name:'B'});
+  assert.throws(()=>act(s,'a','answers'),/compartir/);
+  s=act(s,'b','stop');s=act(s,'a','review');
+  assert.throws(()=>act(s,'a','score',{scores:[100,0]}),/comparte/);
+  s=act(s,'a','answers');s=act(s,'b','answers');s=act(s,'a','link',{c:0,a:'a',b:'b'});
+  assert.throws(()=>act(s,'b','clearLinks',{c:0}),/anfitrión/);
+  s=act(s,'a','score',{scores:[100,0]});assert.equal(s.scores.a,100);
+  assert.throws(()=>act(s,'a','finish'),/faltan/);
+  s=act(s,'a','resume');assert.deepEqual(s.ready,[]);assert.deepEqual(s.scores,{});assert.deepEqual(s.links,[]);assert.equal(s.letter,'L');
+});
+test('packed handwriting is bounded, round-trips, and rejects invalid input',()=>{
+  const lines=[Array.from({length:900},(_,i)=>[i/899,(Math.sin(i/20)+1)/2]),[[.2,.3]]];
+  const p=core.pack({answers:[lines,[]],sizes:[[320,500],null],texts:['','Lobo']},2);
+  assert.deepEqual(validateAnswers(p,2),p);
+  const d=core.unpack(p);assert.equal(d.texts[1],'Lobo');assert.equal(d.answers[0].length,2);
+  assert.ok(d.answers[0].flat().length<=core.MAX_POINTS);assert.ok(Math.abs(d.answers[0][1][0][0]-.2)<.001);
+  assert.throws(()=>validateAnswers([{t:'x',w:1,h:1,ink:'bad!'}],1));
+  assert.throws(()=>validateAnswers([{t:'x'.repeat(101),w:1,h:1,ink:''}],1));
+});
+test('typed and manually linked matches use the same group color',()=>{
+  const players=[{id:'a'},{id:'b'},{id:'c'},{id:'d'}],answers={a:[{t:'Árbol'}],b:[{t:'arbol'}],c:[{ink:'AAAA'}],d:[{t:'Casa'}]};
+  const groups=core.groups(players,answers,[{c:0,a:'b',b:'c'}],0);
+  assert.equal(groups.a,groups.b);assert.equal(groups.b,groups.c);assert.equal(groups.d,undefined);
+});
