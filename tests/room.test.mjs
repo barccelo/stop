@@ -110,3 +110,12 @@ test('legacy hosts open an unlocked review rather than locking incompatible clie
   assert.equal(s.reviewLocked,false);
   assert.throws(()=>reduceRoom(s,'a',{type:'reviewLock',round:1,locked:true,index:0},5),/inválido/);
 });
+
+test('review swipes require a deliberate horizontal movement and never mistake scrolling for navigation',()=>{
+  assert.equal(core.reviewSwipeStep(-80,10),1);
+  assert.equal(core.reviewSwipeStep(80,-10),-1);
+  assert.equal(core.reviewSwipeStep(-47,0),0);
+  assert.equal(core.reviewSwipeStep(-75,70),0);
+  assert.equal(core.reviewSwipeStep(10,120),0);
+  assert.equal(core.reviewSwipeStep(NaN,0),0);
+});

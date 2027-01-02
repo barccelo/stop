@@ -48,6 +48,14 @@ const server=http.createServer((req,res)=>{
     for(let i=1;i<=6;i++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+dx*i/6,y}]});await page.waitForTimeout(15)}
     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();
   }
+  async function swipeReview(page,direction,selector='.livepreview'){
+    const box=await page.locator(selector).first().boundingBox(),cdp=await page.context().newCDPSession(page);
+    assert.ok(box&&box.width>=85,'swipe surface must be visible');
+    const x=box.x+box.width*(direction<0?.82:.18),y=box.y+box.height/2,dx=direction*Math.min(140,box.width*.64);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+    for(let i=1;i<=8;i++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+dx*i/8,y:y+2*i/8}]});await page.waitForTimeout(12)}
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();
+  }
   try{
     // Local mode uses the same safe STOP and preserves the focused keyboard field.
     const local=await newPage(360);await local.goto('http://127.0.0.1:8799/index.html');
@@ -106,13 +114,20 @@ const server=http.createServer((req,res)=>{
     assert.equal(await b.locator('#catNext').isDisabled(),true);
     assert.equal(await b.locator('#reviewLock').count(),0);
     assert.equal(await a.locator('#reviewLock').getAttribute('aria-pressed'),'true');
-    await a.click('#catNext');await b.waitForFunction(()=>document.querySelector('.review-category-head h2')?.textContent==='Animal');
+    // Locked host swipes drive everyone; a guest cannot move the shared view.
+    await swipeReview(b,-1);assert.equal(await b.locator('.review-category-head h2').textContent(),'Nombre');
+    await swipeReview(a,-1);await b.waitForFunction(()=>document.querySelector('.review-category-head h2')?.textContent==='Animal');
+    assert.equal(await a.locator('#detailScore').count(),0,'a swipe must not open a card');
+    // Blank space below the cards is also a swipe surface.
+    await swipeReview(a,1,'#reviewContent');await b.waitForFunction(()=>document.querySelector('.review-category-head h2')?.textContent==='Nombre');
+    await swipeReview(a,-1,'#reviewContent');await b.waitForFunction(()=>document.querySelector('.review-category-head h2')?.textContent==='Animal');
     await a.click('[data-score-value="100"]');
     await b.waitForFunction(()=>document.querySelector('[data-player="p1"]')?.classList.contains('live-unique'));
     await a.click('#reviewLock');await b.waitForFunction(()=>!document.querySelector('#catPrev')?.disabled);
-    await b.click('#catPrev');await b.waitForFunction(()=>document.querySelector('.review-category-head h2')?.textContent==='Nombre');
+    await swipeReview(b,1);await b.waitForFunction(()=>document.querySelector('.review-category-head h2')?.textContent==='Nombre');
     assert.equal(await a.locator('.review-category-head h2').textContent(),'Animal');
-    await b.click('#catNext');await b.click('[data-score-value="50"]');
+    await swipeReview(b,-1);await b.waitForFunction(()=>document.querySelector('.review-category-head h2')?.textContent==='Animal');
+    await b.click('[data-score-value="50"]');
     await a.click('#reviewLock');await b.waitForFunction(()=>document.querySelector('#catNext')?.disabled);
     assert.equal(await b.locator('.review-category-head h2').textContent(),'Animal');
     await a.waitForFunction(()=>document.querySelector('[data-player="p2"]')?.classList.contains('live-repeat'));
@@ -128,9 +143,12 @@ const server=http.createServer((req,res)=>{
     assert.ok(tall['.liveactions'].bottom>=1050,'controls should stay near the bottom');
     await a.setViewportSize({width:360,height:820});
     const preview2=await a.locator('.livepreview').first().evaluate(e=>e.clientHeight);
-    await a.click('#nextReviewBottom');await a.waitForFunction(()=>document.querySelector('.reviewcat.active')?.textContent.includes('Color'));
+    await swipeReview(a,-1);await a.waitForFunction(()=>document.querySelector('.reviewcat.active')?.textContent.includes('Color'));
     await b.waitForFunction(()=>document.querySelector('.review-category-head h2')?.textContent==='Color');
     assert.equal(await a.locator('#nextReviewBottom').isDisabled(),true);
+    await swipeReview(a,-1);assert.equal(await a.locator('.review-category-head h2').textContent(),'Color');
+    await swipeReview(a,1);await b.waitForFunction(()=>document.querySelector('.review-category-head h2')?.textContent==='Animal');
+    await a.click('#nextReviewBottom');await b.waitForFunction(()=>document.querySelector('.review-category-head h2')?.textContent==='Color');
     room.players.push(...Array.from({length:10},(_,i)=>({id:'extra'+i,name:'Jugador '+i})));room.rev++;broadcast();
     await a.waitForFunction(()=>document.querySelectorAll('.livecard').length===12);
     const dense=await a.locator('.livecards').evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth,preview:e.querySelector('.livepreview').clientHeight,cols:getComputedStyle(e).gridTemplateColumns.split(' ').length}));
@@ -147,6 +165,6 @@ const server=http.createServer((req,res)=>{
     }
     const board=await a.locator('.onlineboard').evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth,first:e.querySelector('th').getBoundingClientRect().width,height:e.clientHeight}));
     assert.ok(board.scroll>board.width);assert.ok(board.first>=105);await a.screenshot({path:'/tmp/stop-board-360.png',fullPage:true});
-    console.log('UI PASS: adaptive cards, bottom navigation, keyboard swipes, safe STOP, live scoring, 6 rounds, horizontal board',board);
+    console.log('UI PASS: adaptive cards, locked/free review swipes, bottom navigation, keyboard swipes, safe STOP, live scoring, 6 rounds, horizontal board',board);
   }finally{await browser.close();server.close()}
 })().catch(e=>{console.error(e);server.close();process.exitCode=1});
