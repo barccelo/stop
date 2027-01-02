@@ -90,3 +90,23 @@ test('only the host may stop with empty cells',()=>{
   assert.equal(act(s,'a','stop',{emptyCount:2}).stoppedBy,'a');
   assert.throws(()=>act(s,'a','stop',{emptyCount:-1}),/inválida/);
 });
+
+test('review navigation starts locked to the host and can be freely unlocked and relocked',()=>{
+  let s=joinRoom(act(initial(),'a','start',{letter:'L'}),{id:'b',name:'Bea'});
+  s=act(s,'a','pause');
+  const review=(s,id,type,more={})=>reduceRoom(s,id,{type,round:s.round,...more},6);
+  s=review(s,'a','review');assert.equal(s.reviewLocked,true);assert.equal(s.reviewIndex,0);
+  assert.throws(()=>review(s,'b','reviewNavigate',{index:1}),/anfitrión/);
+  assert.throws(()=>review(s,'b','reviewLock',{locked:false,index:0}),/anfitrión/);
+  assert.throws(()=>review(s,'a','reviewNavigate',{index:2}),/inválida/);
+  s=review(s,'a','reviewNavigate',{index:1});assert.equal(s.reviewIndex,1);
+  s=review(s,'a','reviewLock',{locked:false,index:1});assert.equal(s.reviewLocked,false);
+  assert.throws(()=>review(s,'a','reviewNavigate',{index:0}),/inválida/);
+  s=review(s,'a','reviewLock',{locked:true,index:0});assert.equal(s.reviewIndex,0);
+  s=review(s,'a','resume');assert.equal(s.reviewLocked,false);assert.equal(s.reviewIndex,0);
+});
+test('legacy hosts open an unlocked review rather than locking incompatible clients',()=>{
+  let s=act(initial(),'a','start',{letter:'L'});s=act(s,'a','pause');s=reduceRoom(s,'a',{type:'review',round:1},5);
+  assert.equal(s.reviewLocked,false);
+  assert.throws(()=>reduceRoom(s,'a',{type:'reviewLock',round:1,locked:true,index:0},5),/inválido/);
+});

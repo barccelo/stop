@@ -2,7 +2,7 @@ export const MAX_PLAYERS=20,MAX_ROUNDS=30;
 export const letterOK=l=>typeof l==='string'&&/^[A-ZÑ]$/.test(l);
 const fail=m=>{throw new Error(m)};
 export function normalizeRoom(s){
-  s.nextLetter??='A';s.ready??=[];s.scoreDetails??={};s.links??=[];return s;
+  s.nextLetter??='A';s.ready??=[];s.scoreDetails??={};s.links??=[];s.reviewLocked??=false;s.reviewIndex??=0;return s;
 }
 export function joinRoom(original,player){
   const s=normalizeRoom(structuredClone(original));
@@ -32,7 +32,7 @@ export function reduceRoom(original,id,m,protocol=2){
     case 'start':
       if(!['lobby','between'].includes(s.phase)||s.round>=MAX_ROUNDS)fail('No se puede iniciar otra ronda.');
       if(!letterOK(m.letter))fail('Elige una letra.');
-      s.letter=m.letter;s.round++;s.phase='playing';s.stoppedBy='';s.scores={};s.scoreDetails={};s.ready=[];s.links=[];break;
+      s.letter=m.letter;s.round++;s.phase='playing';s.stoppedBy='';s.scores={};s.scoreDetails={};s.ready=[];s.links=[];s.reviewLocked=false;s.reviewIndex=0;break;
     case 'changeLetter':
       if(!['playing','paused'].includes(s.phase)||!letterOK(m.letter))fail('Pausa o termina la revisión antes de cambiar la letra.');
       s.letter=m.letter;s.stoppedBy='';break; // same round and all prior scores retained
@@ -43,10 +43,16 @@ export function reduceRoom(original,id,m,protocol=2){
       s.phase='paused';s.stoppedBy=m.type==='stop'?id:'';break;
     case 'resume':
       if(!['paused','review'].includes(s.phase))fail('La ronda no está pausada.');
-      s.phase='playing';s.stoppedBy='';s.scores={};s.scoreDetails={};s.ready=[];s.links=[];break;
+      s.phase='playing';s.stoppedBy='';s.scores={};s.scoreDetails={};s.ready=[];s.links=[];s.reviewLocked=false;s.reviewIndex=0;break;
     case 'review':
       if(s.phase!=='paused')fail('Primero pausa la ronda.');
-      s.phase='review';break;
+      s.phase='review';s.reviewLocked=protocol>=6;s.reviewIndex=0;break;
+    case 'reviewLock':
+      if(s.phase!=='review'||protocol<6||typeof m.locked!=='boolean'||!Number.isInteger(m.index)||m.index<0||m.index>=s.cats.length)fail('Control de revisión inválido.');
+      s.reviewLocked=m.locked;if(m.locked)s.reviewIndex=m.index;break;
+    case 'reviewNavigate':
+      if(s.phase!=='review'||protocol<6||!s.reviewLocked||!Number.isInteger(m.index)||m.index<0||m.index>=s.cats.length)fail('Navegación de revisión inválida.');
+      s.reviewIndex=m.index;break;
     case 'answers':
       if(s.phase!=='review')fail('Aún no se pueden compartir respuestas.');
       if(!s.ready.includes(id))s.ready.push(id);
@@ -78,7 +84,7 @@ export function reduceRoom(original,id,m,protocol=2){
       if(s.phase!=='review')fail('Abre primero la revisión.');
       if(!s.players.every(p=>Object.hasOwn(s.scores,p.id))&&m.force!==true)fail('Todavía faltan puntuaciones.');
       s.history.push({round:s.round,letter:s.letter,results:s.players.map(p=>({id:p.id,name:p.name,total:s.scores[p.id]??(s.scoreDetails[p.id]||[]).reduce((a,v)=>a+(v??0),0),submitted:Object.hasOwn(s.scores,p.id)}))});
-      s.phase='between';s.ready=[];s.links=[];s.scoreDetails={};break;
+      s.phase='between';s.ready=[];s.links=[];s.scoreDetails={};s.reviewLocked=false;s.reviewIndex=0;break;
     default:fail('Acción no reconocida.');
   }return s;
 }

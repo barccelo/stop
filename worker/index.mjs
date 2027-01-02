@@ -15,7 +15,7 @@ function categories(v){
 }
 function publicState(s){
   normalizeRoom(s);
-  return {protocol:5,rev:s.rev,host:s.host,cats:s.cats,phase:s.phase,players:s.players.map(({id,name})=>({id,name})),round:s.round,letter:s.letter,nextLetter:s.nextLetter,stoppedBy:s.stoppedBy,scores:s.scores,scoreDetails:s.scoreDetails,ready:s.ready,links:s.links,history:s.history,expires:s.expires};
+  return {protocol:6,rev:s.rev,host:s.host,cats:s.cats,phase:s.phase,players:s.players.map(({id,name})=>({id,name})),round:s.round,letter:s.letter,nextLetter:s.nextLetter,stoppedBy:s.stoppedBy,scores:s.scores,scoreDetails:s.scoreDetails,reviewLocked:s.reviewLocked,reviewIndex:s.reviewIndex,ready:s.ready,links:s.links,history:s.history,expires:s.expires};
 }
 const answerKey=(round,id)=>'answer:'+round+':'+id;
 function nextLetter(s){
@@ -90,7 +90,7 @@ export class StopRoom extends DurableObject {
           p={id:crypto.randomUUID(),name,token:m.token};s=joinRoom(s,p);await this.persist(s);
         }
         for(const other of this.ctx.getWebSockets())if(other!==ws&&other.deserializeAttachment()?.id===p.id){this.send(other,{type:'replaced'});other.close(1000,'Sesión reemplazada')}
-        a.id=p.id;a.protocol=m.protocol===5?5:m.protocol===4?4:m.protocol===3?3:m.protocol===2?2:1;ws.serializeAttachment(a);
+        a.id=p.id;a.protocol=Number.isInteger(m.protocol)&&m.protocol>=2&&m.protocol<=6?m.protocol:1;ws.serializeAttachment(a);
         this.send(ws,{type:'welcome',id:p.id,state:publicState(s)});await this.sendAnswers(ws,s);this.broadcast(s);return;
       }
       if(!s||!s.players.some(p=>p.id===a.id))fail('La sala está cerrada.');
@@ -135,11 +135,12 @@ export class StopRoom extends DurableObject {
       if(m.type==='finish')s.nextLetter=nextLetter(s);
       await this.persist(s,extra);
       if(m.type==='scoreDraft')this.send(ws,{type:'scoreAck',round:s.round,seq:m.seq});
+      if(m.type==='reviewNavigate')this.send(ws,{type:'reviewNavAck',round:s.round,seq:m.seq,index:s.reviewIndex});
       if(m.type==='answers')this.broadcastMessage({type:'answers',round:s.round,id,data:extra[answerKey(s.round,id)]});
       if((m.type==='resume'&&previousPhase==='review')||m.type==='finish')await this.clearAnswers(s.round);
       this.broadcast(s);
     }catch(e){
-      this.send(ws,{type:m.type==='scoreDraft'?'scoreError':'error',seq:m.seq,round:m.round,message:e.message||'No se pudo completar la acción.'});
+      this.send(ws,{type:m.type==='scoreDraft'?'scoreError':m.type==='reviewNavigate'?'reviewNavError':'error',seq:m.seq,round:m.round,message:e.message||'No se pudo completar la acción.'});
       if(!a.id)ws.close(1008,'No se pudo entrar')
     }
   }
@@ -153,7 +154,7 @@ export class StopRoom extends DurableObject {
 }
 export default {async fetch(req,env){
   const url=new URL(req.url);
-  if(url.pathname==='/health')return Response.json({ok:true,protocol:5});
+  if(url.pathname==='/health')return Response.json({ok:true,protocol:6});
   if(url.pathname==='/host/activate'){
     const origin=req.headers.get('Origin');
     if(origin!=='https://barccelo.github.io')return new Response('Origen no permitido',{status:403});

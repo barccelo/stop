@@ -24,13 +24,14 @@ const server=http.createServer((req,res)=>{
             c.id='p'+(++seq);
             const p={id:c.id,name:m.name};
             if(m.type==='create'&&m.deviceToken!=='test-device-capability')throw Error('Dispositivo no activado');
-            if(m.type==='create')room=normalizeRoom({protocol:2,rev:0,host:c.id,cats:m.cats,players:[p],phase:'lobby',round:0,letter:'',nextLetter:'A',stoppedBy:'',scores:{},history:[]});
+            if(m.type==='create')room=normalizeRoom({protocol:6,rev:0,host:c.id,cats:m.cats,players:[p],phase:'lobby',round:0,letter:'',nextLetter:'A',stoppedBy:'',scores:{},history:[]});
             else room=joinRoom(room,p);
             room.rev++;ws.send(JSON.stringify({type:'welcome',id:c.id,state:room}));broadcast();return;
           }
           if(m.type==='answers')answers[c.id]=validateAnswers(m.data,room.cats.length);
-          const before=room.phase;room=reduceRoom(room,c.id,m,3);room.rev++;
+          const before=room.phase;room=reduceRoom(room,c.id,m,6);room.rev++;
           if(m.type==='finish')room.nextLetter=[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l=>!room.history.some(r=>r.letter===l))||'A';
+          if(m.type==='reviewNavigate')ws.send(JSON.stringify({type:'reviewNavAck',round:room.round,seq:m.seq,index:room.reviewIndex}));
           if(m.type==='scoreDraft')ws.send(JSON.stringify({type:'scoreAck',round:room.round,seq:m.seq}));
           if(m.type==='answers')clients.forEach(x=>x.ws.send(JSON.stringify({type:'answers',round:room.round,id:c.id,data:answers[c.id]})));
           if((m.type==='resume'&&before==='review')||m.type==='finish')answers={};
@@ -102,9 +103,18 @@ const server=http.createServer((req,res)=>{
     await a.click('[data-player="p1"]');await a.click('[data-detail-score="0"]');
     await b.waitForFunction(()=>document.querySelector('[data-player="p1"]')?.classList.contains('live-zero'));
     await a.click('#sheetClose');await a.click('[data-score-value="50"]');
-    await a.click('#catNext');await a.click('[data-score-value="100"]');
-    await b.waitForFunction(()=>document.querySelector('[data-player="p1"]')?.classList.contains('live-repeat'));
+    assert.equal(await b.locator('#catNext').isDisabled(),true);
+    assert.equal(await b.locator('#reviewLock').count(),0);
+    assert.equal(await a.locator('#reviewLock').getAttribute('aria-pressed'),'true');
+    await a.click('#catNext');await b.waitForFunction(()=>document.querySelector('.review-category-head h2')?.textContent==='Animal');
+    await a.click('[data-score-value="100"]');
+    await b.waitForFunction(()=>document.querySelector('[data-player="p1"]')?.classList.contains('live-unique'));
+    await a.click('#reviewLock');await b.waitForFunction(()=>!document.querySelector('#catPrev')?.disabled);
+    await b.click('#catPrev');await b.waitForFunction(()=>document.querySelector('.review-category-head h2')?.textContent==='Nombre');
+    assert.equal(await a.locator('.review-category-head h2').textContent(),'Animal');
     await b.click('#catNext');await b.click('[data-score-value="50"]');
+    await a.click('#reviewLock');await b.waitForFunction(()=>document.querySelector('#catNext')?.disabled);
+    assert.equal(await b.locator('.review-category-head h2').textContent(),'Animal');
     await a.waitForFunction(()=>document.querySelector('[data-player="p2"]')?.classList.contains('live-repeat'));
     await a.waitForFunction(()=>document.querySelector('#onlineReviewStatus')?.textContent.includes('2 de 2 jugadores'));
     await b.waitForTimeout(150);await a.screenshot({path:'/tmp/stop-live-360.png',fullPage:true});await b.screenshot({path:'/tmp/stop-live-320.png',fullPage:true});
@@ -119,6 +129,7 @@ const server=http.createServer((req,res)=>{
     await a.setViewportSize({width:360,height:820});
     const preview2=await a.locator('.livepreview').first().evaluate(e=>e.clientHeight);
     await a.click('#nextReviewBottom');await a.waitForFunction(()=>document.querySelector('.reviewcat.active')?.textContent.includes('Color'));
+    await b.waitForFunction(()=>document.querySelector('.review-category-head h2')?.textContent==='Color');
     assert.equal(await a.locator('#nextReviewBottom').isDisabled(),true);
     room.players.push(...Array.from({length:10},(_,i)=>({id:'extra'+i,name:'Jugador '+i})));room.rev++;broadcast();
     await a.waitForFunction(()=>document.querySelectorAll('.livecard').length===12);
