@@ -49,7 +49,12 @@ const server=http.createServer((req,res)=>{
     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();
   }
   async function swipeReview(page,direction,selector='.livepreview'){
-    const box=await page.locator(selector).first().boundingBox(),cdp=await page.context().newCDPSession(page);
+    const surface=page.locator(selector).first();let box=null;
+    for(let i=0;i<8&&!box;i++){
+      try{await surface.scrollIntoViewIfNeeded({timeout:1500});box=await surface.boundingBox()}catch{}
+      if(!box)await page.waitForTimeout(50);
+    }
+    const cdp=await page.context().newCDPSession(page);
     assert.ok(box&&box.width>=85,'swipe surface must be visible');
     const x=box.x+box.width*(direction<0?.82:.18),y=box.y+box.height/2,dx=direction*Math.min(140,box.width*.64);
     await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
@@ -57,6 +62,20 @@ const server=http.createServer((req,res)=>{
     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();
   }
   try{
+    // The entry has one title and one accessible back arrow, without a duplicate badge.
+    const entry=await newPage(320);
+    assert.equal(await entry.locator('h1').textContent(),'STOP en línea');
+    assert.equal(await entry.locator('.onlinepage .onlinebadge').count(),0);
+    assert.equal(await entry.locator('#offlineBack svg').count(),1);
+    assert.equal(await entry.locator('#offlineBack').getAttribute('aria-label'),'Volver a STOP local');
+    await entry.screenshot({path:'/tmp/stop-entry-320.png',fullPage:true});
+    await entry.click('#offlineBack');await entry.waitForSelector('[data-group="normal"]');
+    const names=await entry.locator('[data-group="normal"] .chip').allTextContents();
+    for(const n of ['Fruta o vegetal','Ciudad, país o estado','Profesión u oficio','Película o serie','Flor o planta'])assert.ok(names.includes(n),n);
+    await entry.evaluate(()=>localStorage.setItem('stop-hand-v1',JSON.stringify({screen:'setup',cats:['Fruta','Ciudad o país','Profesión','Película','Flor'],rounds:[{cats:['Fruta'],scores:[100]}],current:null,index:0})));
+    await entry.reload();
+    assert.deepEqual(await entry.evaluate(()=>state.cats),['Fruta o vegetal','Ciudad, país o estado','Profesión u oficio','Película o serie','Flor o planta']);
+    assert.deepEqual(await entry.evaluate(()=>state.rounds[0].cats),['Fruta'],'past rounds are not rewritten');
     // Local mode uses the same safe STOP and preserves the focused keyboard field.
     const local=await newPage(360);await local.goto('http://127.0.0.1:8799/index.html');
     await local.evaluate(()=>localStorage.setItem('stop-hand-v1',JSON.stringify({screen:'ready',cats:['Nombre','Animal'],rounds:[],current:null,index:0,inputMode:'keyboard',nextLetter:'L'})));
@@ -67,6 +86,7 @@ const server=http.createServer((req,res)=>{
     await local.click('#writeStop');await local.waitForSelector('.review');
     const invite=await newPage(320);await invite.goto('http://127.0.0.1:8799/online.html?room=ABCDEFGH');
     assert.equal(await invite.locator('#modeCreate').count(),0);assert.equal(await invite.locator('#offlineBack').count(),0);
+    assert.equal(await invite.locator('h1').textContent(),'Entrar a STOP');assert.equal(await invite.locator('.onlinepage .onlinebadge').count(),0);
     assert.equal(await invite.locator('#codeInput').getAttribute('readonly'),'');
     await invite.goto('http://127.0.0.1:8799/online.html?room=bad');
     assert.equal(await invite.locator('button[type=submit]').isDisabled(),true);
